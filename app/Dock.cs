@@ -444,12 +444,17 @@ namespace MacSkin
                 }
                 // já aberto: uma janela minimizada volta primeiro; com o app já na frente, alterna para a próxima
                 // janela dele; senão traz a de cima
-                if (el.Janelas.Count > 0)
+                // no Finder, a janela de progresso de cópia/movimento (e os diálogos dela) não conta como pasta
+                // aberta: com só ela na tela, o clique abre uma janela nova do Finder
+                var js = el.Exe == "explorer"
+                    ? el.Janelas.Where(x => { string c = Win32.Classe(x.H); return c != "OperationStatusWindow" && c != "#32770"; }).ToList()
+                    : el.Janelas;
+                if (js.Count > 0)
                 {
                     var fg = Win32.GetForegroundWindow();
-                    var alvo = el.Janelas.FirstOrDefault(x => Win32.IsIconic(x.H));
-                    if (alvo == null && el.Janelas.Count > 1 && el.Janelas.Any(x => x.H == fg)) alvo = el.Janelas[el.Janelas.Count - 1];
-                    Trazer((alvo ?? el.Janelas[0]).H); return;
+                    var alvo = js.FirstOrDefault(x => Win32.IsIconic(x.H));
+                    if (alvo == null && js.Count > 1 && js.Any(x => x.H == fg)) alvo = js[js.Count - 1];
+                    Trazer((alvo ?? js[0]).H); return;
                 }
                 if (el.Exe == "explorer")   // o Finder da dock é o nosso; o Explorador continua no Win+E
                 {
