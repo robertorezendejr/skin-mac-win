@@ -152,35 +152,53 @@ namespace MacSkin
         }
 
         // apps que desenham a própria barra de título e não expõem os botões no UI Automation: a área que o Windows
-        // informa fica acima e à esquerda dos botões de verdade. Medido na tela, por classe da janela: largura e
-        // altura de cada botão (sem escala), encostado no topo e na borda direita visíveis da janela.
-        static readonly Dictionary<string, Size> BarrasProprias = new Dictionary<string, Size>
+        // informa fica acima e à esquerda dos botões de verdade. A posição e o passo vêm dos desenhos (—, ▢, ✕) na
+        // barra; o resto foi medido pixel a pixel contra o hover do próprio app (125%, 2026-11-30):
+        //   Acrobat: botão 48x32 (60x40 px), 1 px de vão, desenho 1 px à esquerda do centro, 1 px abaixo do topo
+        //            quando restaurada (borda fina), altura fixa (a barra tem 3 px a mais).
+        //   Teams:   botão = passo dos desenhos (57 px), sem vão, desenho no centro, altura = barra + 1 (a linha de baixo).
+        class Barra { public double L, A; public int Vao, AltExtra; public double Desvio; public bool AlturaFixa, BordaRestaurada; }
+        static readonly Dictionary<string, Barra> BarrasProprias = new Dictionary<string, Barra>
         {
-            { "TeamsWebView", new Size(44, 47) },       // Teams novo
-            { "AcrobatSDIWindow", new Size(61, 42) },   // Adobe Acrobat / Reader
+            { "TeamsWebView", new Barra { L = 46, A = 50, AltExtra = 1 } },   // Teams novo (a reunião tem a barra mais baixa)
+            { "AcrobatSDIWindow", new Barra { L = 48, A = 32, Vao = 1, Desvio = 1, AlturaFixa = true, BordaRestaurada = true } },   // Acrobat / Reader
         };
         [System.Runtime.InteropServices.DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
         static Botao[] MedirBarraPropria(IntPtr h, Win32.RECT r)
         {
-            Size t;
+            Barra t;
             if (!BarrasProprias.TryGetValue(Win32.Classe(h), out t)) return null;
             uint dpi = 96; try { dpi = GetDpiForWindow(h); } catch { }
-            double e = (dpi == 0 ? 96 : dpi) / 96.0, l = Math.Round(t.Width * e), a = Math.Round(t.Height * e);
+            double e = (dpi == 0 ? 96 : dpi) / 96.0, p = Math.Round(t.L * e) + t.Vao, a = Math.Round(t.A * e);
             var v = Win32.Visivel(h);
-            a = AlturaBarra(h, r, v, l, e) ?? a;   // a janela de reunião do Teams tem a barra mais baixa que a principal
-            return new[] { 0, 1 }.Select(i => new Botao { Tipo = i, DxDireita = r.R - (v.R - (3 - i) * l), DyTopo = v.T - r.T, L = l, A = a }).ToArray();
+            double topo = v.T + (t.BordaRestaurada && !Win32.IsZoomed(h) ? 1 : 0);
+            double meio = v.R - 1.5 * p;   // centro do maximizar (x de tela, em pixels inteiros: o centro do pixel é +0,5)
+            var m = MedirNaTela(h, r, v, e);
+            if (m != null)
+            {
+                if (!t.AlturaFixa) a = m[0] + t.AltExtra;
+                if (m.Length > 1) { p = m[1]; meio = m[2] + t.Desvio; }
+            }
+            else Log(Win32.Classe(h) + ": barra não medida, usando a tabela");
+            double l = p - t.Vao;
+            // botão i centrado em meio + (i - 1) * p: ocupa os pixels [x, x + l)
+            return new[] { 0, 1 }.Select(i =>
+            {
+                double x = Math.Round(meio + (i - 1) * p - (l - 1) / 2.0);
+                return new Botao { Tipo = i, DxDireita = r.R - x, DyTopo = topo - r.T, L = l, A = a };
+            }).ToArray();
         }
 
-        // altura real da barra de título: desce pela coluna logo dentro do botão de minimizar (sem desenho nenhum)
-        // até a cor mudar. A janela é capturada uma vez por tamanho, fora da thread da tela.
+        // fotografa o alto da janela uma vez por tamanho (fora da thread da tela) e devolve {altura da barra} ou
+        // {altura, passo entre os desenhos, x de tela do centro do desenho do maximizar (média dos três, alinhada ao passo)}
         [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr dc, uint f);
-        static double? AlturaBarra(IntPtr h, Win32.RECT r, Win32.RECT v, double l, double e)
+        static double[] MedirNaTela(IntPtr h, Win32.RECT r, Win32.RECT v, double e)
         {
             try
             {
-                int x = (int)(v.R - 3 * l + 4) - r.L, topo = v.T - r.T, max = (int)(90 * e);
-                if (x < 0 || r.R - r.L <= x || r.B - r.T <= topo + max) return null;
-                using (var bmp = new System.Drawing.Bitmap(r.R - r.L, topo + max))
+                int topo = v.T - r.T, max = (int)(90 * e), larg = r.R - r.L;
+                if (topo < 0 || larg < 200 || r.B - r.T <= topo + max) return null;
+                using (var bmp = new System.Drawing.Bitmap(larg, topo + max))
                 {
                     using (var g = System.Drawing.Graphics.FromImage(bmp))
                     {
@@ -188,16 +206,40 @@ namespace MacSkin
                         try { if (!PrintWindow(h, dc, 2)) return null; }   // 2 = PW_RENDERFULLCONTENT (apps com DirectComposition)
                         finally { g.ReleaseHdc(dc); }
                     }
-                    var c0 = bmp.GetPixel(x, topo + 2);
+                    // altura: desce pela coluna logo dentro da borda direita (canto do fechar, sem desenho) até a cor mudar
+                    int xa = v.R - 3 - r.L, alt = 0;
+                    var c0 = bmp.GetPixel(xa, topo + 2);
                     for (int y = topo + 3; y < topo + max; y++)
                     {
-                        var c = bmp.GetPixel(x, y);
-                        if (Math.Abs(c.R - c0.R) + Math.Abs(c.G - c0.G) + Math.Abs(c.B - c0.B) > 18)
-                            return y - topo >= 20 * e ? y - topo : (double?)null;
+                        var c = bmp.GetPixel(xa, y);
+                        if (Math.Abs(c.R - c0.R) + Math.Abs(c.G - c0.G) + Math.Abs(c.B - c0.B) > 18) { alt = y - topo; break; }
                     }
+                    if (alt < 20 * e) return null;   // a janela de reunião do Teams tem a barra mais baixa que a principal
+
+                    // desenhos: colunas com contraste vertical forte dentro da barra (o fundo de hover é liso, não conta)
+                    int y0 = topo + 3, y1 = topo + alt - 3, xIni = Math.Max(0, v.R - r.L - (int)(4 * 70 * e)), xFim = v.R - r.L - 1;
+                    var grupos = new List<int[]>();   // [início, fim] em x da imagem
+                    for (int x = xIni; x < xFim; x++)
+                    {
+                        int lo = 999, hi = 0;
+                        for (int y = y0; y < y1; y++) { var c = bmp.GetPixel(x, y); int s = c.R + c.G + c.B; if (s < lo) lo = s; if (s > hi) hi = s; }
+                        if (hi - lo < 150) continue;
+                        if (grupos.Count > 0 && x - grupos[grupos.Count - 1][1] <= 3) grupos[grupos.Count - 1][1] = x;
+                        else grupos.Add(new[] { x, x });
+                    }
+                    if (grupos.Count < 3) return new double[] { alt };
+                    var cs = grupos.Skip(grupos.Count - 3).Select(gr => (gr[0] + gr[1]) / 2.0 + r.L).ToArray();
+                    double p = (cs[2] - cs[0]) / 2.0;
+                    // conferências: espaçamento igual, tamanho plausível e o fechar encostado na borda direita
+                    if (Math.Abs((cs[1] - cs[0]) - (cs[2] - cs[1])) > 4 || p < 22 * e || p > 80 * e || Math.Abs(cs[2] + p / 2 - v.R) > 6)
+                    {
+                        Log("desenhos fora do padrão: " + string.Join(", ", cs.Select(x => x.ToString("0.#"))));
+                        return new double[] { alt };
+                    }
+                    return new double[] { alt, Math.Round(p), cs.Average() };
                 }
             }
-            catch (Exception ex) { Log("altura da barra: " + ex.Message); }
+            catch (Exception ex) { Log("medir barra: " + ex.Message); }
             return null;
         }
 
