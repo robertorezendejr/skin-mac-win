@@ -71,12 +71,12 @@ namespace MacSkin
             encerrar = delegate
             {
                 barra.Janela.Closed -= encerrar; dock.Janela.Closed -= encerrar;
-                barra.Fechar(); dock.Fechar(); volume.Parar(); Substituicao.Parar(); Confirmacao.Parar(); Explorador.Parar(); Escolha.Parar(); Arrastar3Dedos.Parar(); Holofote.Parar(); Bandeja.Parar();
+                barra.Fechar(); dock.Fechar(); volume.Parar(); Substituicao.Parar(); Confirmacao.Parar(); Explorador.Parar(); Escolha.Parar(); Arrastar3Dedos.Parar(); Holofote.Parar(); CursorPintado.Parar(); Bandeja.Parar();
                 app.Shutdown(0);
             };
             barra.Janela.Closed += encerrar; dock.Janela.Closed += encerrar;
 
-            barra.Mostrar(); dock.Mostrar(); botoes.Mostrar(); volume.Iniciar(); Confirmacao.Iniciar(); Explorador.Iniciar(); Escolha.Iniciar(); Substituicao.Iniciar(); Arrastar3Dedos.Iniciar(); Holofote.Iniciar();
+            barra.Mostrar(); dock.Mostrar(); botoes.Mostrar(); volume.Iniciar(); Confirmacao.Iniciar(); Explorador.Iniciar(); Escolha.Iniciar(); Substituicao.Iniciar(); Arrastar3Dedos.Iniciar(); Holofote.Iniciar(); CursorPintado.Iniciar(CorMouse.Atual());
             // mais leve: devolve ao Windows a memória que o .NET não está usando, mas só com o computador parado (2 min
             // sem mouse/teclado) e uma vez por pausa. Fazer isso a cada minuto com o usuário mexendo deixava a dock e a
             // barra lentas no próximo toque, porque tudo voltava do disco aos poucos.
