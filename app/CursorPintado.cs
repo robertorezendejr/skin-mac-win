@@ -14,7 +14,7 @@ namespace MacSkin
 {
     static class CursorPintado
     {
-        const uint WM_CLOSE = 0x0010, WM_TIMER = 0x0113, WM_APP_COR = 0x8001;
+        const uint WM_CLOSE = 0x0010, WM_TIMER = 0x0113, WM_APP_COR = 0x8001, WM_APP_TESTE = 0x8002;
         const int IdChecar = 1;
 
         static Thread thread;
@@ -28,6 +28,9 @@ namespace MacSkin
         static bool escondido, mostrando;
         static Figura atual;
         static int baseTam = 32;
+        // TESTE (bateria do mouse duplicado): 0 normal; 1 não pinta; 2 pinta sem esconder o cursor real;
+        // 3 move só pelo UpdateLayeredWindow (sem SetWindowPos a cada movimento)
+        static int modo;
 
         class Figura { public IntPtr Bmp; public int Lado, Hx, Hy; }
 
@@ -82,6 +85,7 @@ namespace MacSkin
                 gancho = SetWindowsHookEx(14 /* WH_MOUSE_LL */, procMouse, GetModuleHandle(null), 0);
                 if (gancho == IntPtr.Zero) Log("gancho de mouse falhou: " + Marshal.GetLastWin32Error());
                 SetTimer(hwnd, (IntPtr)IdChecar, 40, IntPtr.Zero);   // o cursor também muda sem o mouse andar
+                try { Log("dpi: thread=" + Consciencia(GetThreadDpiAwarenessContext()) + " janela=" + Consciencia(GetWindowDpiAwarenessContext(hwnd))); } catch { }
                 Log("pronto (" + doSistema.Count + " cursores do sistema; " + (ativo ? "ligado" : "desligado") + ")");
             }
             catch (Exception e) { Log("não iniciou: " + e); return; }
@@ -100,6 +104,13 @@ namespace MacSkin
         {
             if (m == WM_TIMER) { Checar(int.MinValue, 0); return IntPtr.Zero; }
             if (m == WM_APP_COR) { LerTamanho(); LimparCache(); atual = null; Checar(int.MinValue, 0); return IntPtr.Zero; }
+            if (m == WM_APP_TESTE)
+            {
+                modo = (int)w; Log("modo de teste " + modo);
+                if (mostrando) { ShowWindow(hwnd, 0); mostrando = false; }
+                if (escondido) { MagShowSystemCursor(true); escondido = false; }
+                atual = null; Checar(int.MinValue, 0); return IntPtr.Zero;
+            }
             if (m == WM_CLOSE) { KillTimer(h, (IntPtr)IdChecar); DestroyWindow(h); hwnd = IntPtr.Zero; PostQuitMessage(0); return IntPtr.Zero; }
             return DefWindowProc(h, m, w, l);
         }
@@ -113,24 +124,42 @@ namespace MacSkin
             return CallNextHookEx(gancho, n, w, l);
         }
 
-        // x = int.MinValue: posição pelo GetCursorInfo (timer); senão a do gancho, que já é a nova
+        // x = int.MinValue: posição pelo GetCursorInfo (timer); senão a do gancho, que já é a nova.
+        // Tudo aqui em pixels reais por monitor, forçado a cada chamada: o timer passa pela janela e o gancho não, e
+        // o Windows pode rodar cada um num modo de DPI. Num modo "escalado" a posição vinha dividida pela escala da
+        // tela principal (125%) e a cruz pulava entre o lugar certo e o errado: duas cruzes no Excel.
         static void Checar(int x, int y)
+        {
+            IntPtr antes = IntPtr.Zero;
+            try { antes = SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch { }
+            try { ChecarPm(x, y, antes); }
+            finally { if (antes != IntPtr.Zero) try { SetThreadDpiAwarenessContext(antes); } catch { } }
+        }
+
+        static void ChecarPm(int x, int y, IntPtr antes)
         {
             var ci = new CURSORINFO { cbSize = Marshal.SizeOf(typeof(CURSORINFO)) };
             if (!GetCursorInfo(ref ci)) return;
             if (x == int.MinValue) { x = ci.x; y = ci.y; }
-            bool doPrograma = ativo && (ci.flags & 1) != 0 && ci.hCursor != IntPtr.Zero && !doSistema.Contains(ci.hCursor);
+            bool doPrograma = ativo && modo != 1 && (ci.flags & 1) != 0 && ci.hCursor != IntPtr.Zero && !doSistema.Contains(ci.hCursor);
             Figura f = doPrograma ? Pegar(ci.hCursor, x, y) : null;
             if (f == null)
             {
-                if (mostrando) { ShowWindow(hwnd, 0); mostrando = false; }
+                if (mostrando) { ShowWindow(hwnd, 0); mostrando = false; Log("some em " + x + "," + y + " h=" + ci.hCursor + " flags=" + ci.flags); }
                 if (escondido) { MagShowSystemCursor(true); escondido = false; }
                 return;
             }
             if (f != atual) { Desenhar(f, x, y); atual = f; }
+            else if (modo == 3 && mostrando) { var p = new POINT { X = x - f.Hx, Y = y - f.Hy }; UpdateLayeredWindow(hwnd, IntPtr.Zero, ref p, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 0, IntPtr.Zero, 0); }
             else SetWindowPos(hwnd, new IntPtr(-1), x - f.Hx, y - f.Hy, 0, 0, 0x0001 | 0x0010 | 0x0040);   // NOSIZE | NOACTIVATE | SHOWWINDOW
+            if (!mostrando) Log("aparece em " + x + "," + y + " h=" + ci.hCursor + " lado=" + f.Lado + " dpi da thread antes=" + Consciencia(antes));
             mostrando = true;
-            if (!escondido) { MagShowSystemCursor(false); escondido = true; }
+            if (!escondido && modo != 2) { MagShowSystemCursor(false); escondido = true; }
+        }
+
+        static string Consciencia(IntPtr ctx)
+        {
+            try { return ctx == IntPtr.Zero ? "?" : GetAwarenessFromDpiAwarenessContext(ctx).ToString(); } catch { return "?"; }
         }
 
         static void Desenhar(Figura f, int x, int y)
@@ -276,7 +305,11 @@ namespace MacSkin
         [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int c);
         [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr depois, int x, int y, int w, int hh, uint f);
         [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
+        [DllImport("user32.dll")] static extern IntPtr GetThreadDpiAwarenessContext();
+        [DllImport("user32.dll")] static extern IntPtr GetWindowDpiAwarenessContext(IntPtr h);
+        [DllImport("user32.dll")] static extern int GetAwarenessFromDpiAwarenessContext(IntPtr c);
         [DllImport("user32.dll")] static extern bool UpdateLayeredWindow(IntPtr h, IntPtr dcDst, ref POINT dst, ref SIZE tam, IntPtr dcSrc, ref POINT src, uint chave, ref BLENDFUNCTION b, uint flags);
+        [DllImport("user32.dll")] static extern bool UpdateLayeredWindow(IntPtr h, IntPtr dcDst, ref POINT dst, IntPtr tam, IntPtr dcSrc, IntPtr src, uint chave, IntPtr b, uint flags);
         [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr h);
         [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
         [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SetWindowsHookEx(int id, HookProc f, IntPtr mod, uint tid);
