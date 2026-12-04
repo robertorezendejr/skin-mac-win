@@ -157,10 +157,11 @@ namespace MacSkin
         //   Acrobat: botão 48x32 (60x40 px), 1 px de vão, desenho 1 px à esquerda do centro, 1 px abaixo do topo
         //            quando restaurada (borda fina), altura fixa (a barra tem 3 px a mais).
         //   Teams:   botão = passo dos desenhos (57 px), sem vão, desenho no centro, altura = barra + 1 (a linha de baixo).
-        class Barra { public double L, A; public int Vao, AltExtra; public double Desvio; public bool AlturaFixa, BordaRestaurada; }
+        class Barra { public double L, A; public int Vao, AltExtra; public double Desvio; public bool AlturaFixa, BordaRestaurada, ExigeMedida; }
         static readonly Dictionary<string, Barra> BarrasProprias = new Dictionary<string, Barra>
         {
-            { "TeamsWebView", new Barra { L = 46, A = 50, AltExtra = 1 } },   // Teams novo (a reunião tem a barra mais baixa)
+            { "TeamsWebView", new Barra { L = 46, A = 50, AltExtra = 1, ExigeMedida = true } },   // Teams novo (a reunião tem a barra mais baixa;
+            //   a reunião compacta tem outros botões, sem o fechar: sem medida, não pinta nada)
             { "AcrobatSDIWindow", new Barra { L = 48, A = 32, Vao = 1, Desvio = 1, AlturaFixa = true, BordaRestaurada = true } },   // Acrobat / Reader
         };
         [System.Runtime.InteropServices.DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
@@ -179,7 +180,8 @@ namespace MacSkin
                 if (!t.AlturaFixa) a = m[0] + t.AltExtra;
                 if (m.Length > 1) { p = m[1]; meio = m[2] + t.Desvio; }
             }
-            else Log(Win32.Classe(h) + ": barra não medida, usando a tabela");
+            if (t.ExigeMedida && (m == null || m.Length < 2)) return null;
+            if (m == null) Log(Win32.Classe(h) + ": barra não medida, usando a tabela");
             double l = p - t.Vao;
             // botão i centrado em meio + (i - 1) * p: ocupa os pixels [x, x + l)
             return new[] { 0, 1 }.Select(i =>
