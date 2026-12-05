@@ -1840,7 +1840,7 @@ namespace MacSkin
         // em thread própria: a cópia pode levar minutos e o Finder continua respondendo. Não é thread de fundo: fechar a
         // janela não interrompe a cópia no meio, o processo só termina quando ela acaba. A caixa de progresso e as perguntas
         // são do Windows; nada aqui pode tocar na tela, só a recarga final, que volta para a thread da janela.
-        void Transferir(List<string> origens, string destino, bool mover)
+        void Transferir(List<string> origens, string destino, bool mover, Action depois = null)
         {
             var t = new Thread(() =>
             {
@@ -1865,6 +1865,7 @@ namespace MacSkin
                     catch (OperationCanceledException) { break; }
                     catch (Exception ex) { MessageBox.Show(ex.Message, "Finder"); }
                 }
+                if (depois != null) try { depois(); } catch { }
                 w.Dispatcher.BeginInvoke(new Action(() => { if (!fechada) Carregar(atual, true); }));
             });
             t.SetApartmentState(ApartmentState.STA);   // a caixa de progresso do Windows usa COM
@@ -2133,7 +2134,9 @@ namespace MacSkin
         // igual ao Explorador: mesmo disco move, outro disco copia; Shift força mover, Ctrl força copiar
         static DragDropEffects Efeito(DragEventArgs e, string destino)
         {
-            if (!e.Data.GetDataPresent(DataFormats.FileDrop) || destino == Recentes) return DragDropEffects.None;
+            if (destino == Recentes) return DragDropEffects.None;
+            if (!e.Data.GetDataPresent(DataFormats.FileDrop))   // anexo do Outlook, item de .zip: só dá para copiar
+                return destino != Lixo && ArquivosVirtuais.Tem(e.Data) ? DragDropEffects.Copy : DragDropEffects.None;
             if (destino == Lixo) return DragDropEffects.Move;
             if ((e.KeyStates & DragDropKeyStates.ControlKey) != 0) return DragDropEffects.Copy;
             if ((e.KeyStates & DragDropKeyStates.ShiftKey) != 0) return DragDropEffects.Move;
@@ -2147,6 +2150,22 @@ namespace MacSkin
         {
             var ef = Efeito(e, destino);
             if (ef == DragDropEffects.None) return;
+            if (!e.Data.GetDataPresent(DataFormats.FileDrop))
+            {
+                string temp = null;
+                try
+                {
+                    var soltos = ArquivosVirtuais.Extrair(e.Data, out temp);
+                    string t = temp;
+                    Transferir(soltos, destino, true, () => Directory.Delete(t, true));   // mover da pasta temporária: a pergunta de substituir é a de sempre
+                }
+                catch (Exception ex)
+                {
+                    if (temp != null) try { Directory.Delete(temp, true); } catch { }
+                    MessageBox.Show(w, "Não deu para receber o arquivo: " + ex.Message, "Finder");
+                }
+                return;
+            }
             var origens = ((string[])e.Data.GetData(DataFormats.FileDrop)).Where(o => !string.Equals(o.TrimEnd('\\'), destino.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)).ToList();
             if (destino == Lixo) { MandarParaLixeira(origens, false); return; }
             e.Effects = DragDropEffects.None;   // quem move somos nós e ainda não acabou: com "Move" o Explorer, se for a origem, apagaria os arquivos agora
