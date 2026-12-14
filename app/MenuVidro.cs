@@ -45,6 +45,7 @@ namespace MacSkin
       </Border>
       <ControlTemplate.Triggers>
         <Trigger Property='IsChecked' Value='True'><Setter TargetName='ok' Property='Visibility' Value='Visible'/></Trigger>
+        <Trigger Property='Tag' Value='minimizada'><Setter TargetName='ok' Property='Visibility' Value='Visible'/><Setter TargetName='ok' Property='Text' Value='&#x25C6;'/><Setter TargetName='ok' Property='FontSize' Value='9'/></Trigger>
         <Trigger Property='IsHighlighted' Value='True'><Setter TargetName='b' Property='Background' Value='{DynamicResource MvHover}'/></Trigger>
         <Trigger Property='IsEnabled' Value='False'><Setter Property='Opacity' Value='0.4'/></Trigger>
       </ControlTemplate.Triggers>

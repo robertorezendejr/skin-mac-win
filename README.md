@@ -16,7 +16,7 @@ Deixa o Windows com cara de macOS **sem precisar de admin**. Tudo é aplicado s�
 
 ### Dock
 
-Vidro com desfoque (Liquid Glass), ícones que crescem sob o mouse e ponto nos apps abertos. Botão direito num app: *Manter na Dock*, *Não mostrar na Dock* e *Encerrar*; no fundo da dock: editar itens, Substituição de Texto, reiniciar e desligar o Mac Skin.
+Vidro com desfoque (Liquid Glass), ícones que crescem sob o mouse e ponto nos apps abertos. Segure o clique num app (ou use o botão direito) para ver as janelas abertas dele e escolher uma, como no Mac: ✓ é a da frente, ◆ as minimizadas. No mesmo menu: *Manter na Dock*, *Não mostrar na Dock* e *Encerrar*; no fundo da dock: editar itens, Substituição de Texto, reiniciar e desligar o Mac Skin.
 
 ![Ícones da dock crescendo sob o mouse](docs/img/dock.gif)
 

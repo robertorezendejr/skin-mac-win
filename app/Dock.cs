@@ -59,6 +59,7 @@ namespace MacSkin
         readonly List<Item> els = new List<Item>();
         Item lixeira, sobre, arrastando;
         double arrastoX0; bool arrastoAtivo;
+        DispatcherTimer segurar;           // clique segurado no ícone: abre o menu com as janelas, como no Mac
         IntPtr hwnd, hVidro; double f = 1; int telaW, telaH;
         bool? claro; bool? cheia; bool mostrarBarra; int lendoLixeira;
         string rVidro;
@@ -136,6 +137,8 @@ namespace MacSkin
             dock.ContextMenu = menu; LigarMenu(menu); MenuVidro.Aplicar(menu, false);
 
             // ordem na dock: apps fixados | apps abertos não fixados | Lixeira, com separadores
+            segurar = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+            segurar.Tick += delegate { AoSegurar(); };
             sepAbertos = NovoSeparador(); sepAbertos.Visibility = Visibility.Collapsed;
             sep = NovoSeparador();
             linha.Children.Add(sepAbertos); linha.Children.Add(sep);
@@ -358,10 +361,12 @@ namespace MacSkin
             el.Badge.RenderTransform = el.Pulo;
             el.Caixa = new Grid { Width = Base, Height = Base, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(Gap / 2, 0, Gap / 2, 0), Background = Brushes.Transparent };
             el.Caixa.Children.Add(el.Img); el.Caixa.Children.Add(el.Ponto); el.Caixa.Children.Add(el.Badge);
-            el.Caixa.MouseLeftButtonDown += (s, e) => { arrastando = el; arrastoX0 = e.GetPosition(raiz).X; arrastoAtivo = false; el.Caixa.CaptureMouse(); };
+            el.Caixa.MouseLeftButtonDown += (s, e) => { arrastando = el; arrastoX0 = e.GetPosition(raiz).X; arrastoAtivo = false; el.Caixa.CaptureMouse(); if (el.Caixa.ContextMenu != null) segurar.Start(); };
             el.Caixa.MouseLeftButtonUp += delegate
             {
+                segurar.Stop();
                 el.Caixa.ReleaseMouseCapture();
+                if (arrastando != el) return;   // o clique virou menu (segurado) ou só fechou um menu aberto
                 bool ativo = arrastoAtivo; arrastando = null; arrastoAtivo = false;
                 if (ativo) SalvarOrdem(); else Abrir(el);
             };
@@ -369,30 +374,60 @@ namespace MacSkin
             {
                 // o menu muda conforme o app está fixado e/ou aberto, então é montado na hora
                 var m = new ContextMenu(); el.Caixa.ContextMenu = m; LigarMenu(m); MenuVidro.Aplicar(m, true);
-                el.Caixa.ContextMenuOpening += delegate
-                {
-                    m.Items.Clear();
-                    Action<string, Action> op = (t, a) => { var mi = new MenuItem { Header = t }; mi.Click += delegate { a(); }; m.Items.Add(mi); };
-                    // várias janelas do app: uma por linha, como no Mac (minimizadas também)
-                    if (el.Janelas.Count > 1)
-                    {
-                        foreach (var j in el.Janelas)
-                        {
-                            var h = j.H;
-                            string t = Win32.Titulo(h); if (t.Length == 0) t = j.Titulo;
-                            op((Win32.IsIconic(h) ? "◦ " : "") + (t.Length > 70 ? t.Substring(0, 70) + "…" : t).Replace("_", "__"), () => Trazer(h));
-                        }
-                        m.Items.Add(new Separator());
-                    }
-                    if (el.Fixo) op("Remover da Dock", () => Remover(el));
-                    else { op("Manter na Dock", () => ManterNaDock(el)); op("Não mostrar na Dock", () => Ocultar(el)); }
-                    if (el.Janelas.Count > 0) { m.Items.Add(new Separator()); op("Encerrar", () => Encerrar(el)); }
-                };
+                el.Caixa.ContextMenuOpening += (s, e) => { if (!MontarMenu(el, m)) e.Handled = true; };
             }
             // fixados antes do separador dos abertos; abertos antes do separador da Lixeira; Lixeira no fim
             int pos = abrir == "shell:RecycleBinFolder" ? linha.Children.Count : linha.Children.IndexOf(fixo ? sepAbertos : sep);
             linha.Children.Insert(pos, el.Caixa); els.Add(el);
             return el;
+        }
+
+        // menu do ícone, como no Mac: em cima as janelas abertas do app (✓ a da frente, ◆ as minimizadas), embaixo as ações
+        bool MontarMenu(Item el, ContextMenu m)
+        {
+            AtualizarAbertos();   // a lista da dock pode ter até 1,5 s: uma janela recém-aberta ou fechada já conta
+            if (!els.Contains(el)) return false;
+            m.Items.Clear();
+            Func<string, Action, MenuItem> op = (t, a) => { var mi = new MenuItem { Header = t }; mi.Click += delegate { a(); }; m.Items.Add(mi); return mi; };
+            var fg = Win32.GetForegroundWindow();
+            foreach (var j in el.Janelas)
+            {
+                var h = j.H;
+                string t = Win32.Titulo(h); if (t.Length == 0) t = j.Titulo;
+                t = SemNomeDoApp(t, el.Nome);
+                var mi = op((t.Length > 70 ? t.Substring(0, 70) + "…" : t).Replace("_", "__"), () => Trazer(h));
+                if (Win32.IsIconic(h)) mi.Tag = "minimizada"; else mi.IsChecked = h == fg;
+            }
+            if (el.Janelas.Count > 0) m.Items.Add(new Separator());
+            else op("Abrir", () => Abrir(el));
+            if (el.Fixo) op("Remover da Dock", () => Remover(el));
+            else { op("Manter na Dock", () => ManterNaDock(el)); op("Não mostrar na Dock", () => Ocultar(el)); }
+            if (el.Janelas.Count > 0) { m.Items.Add(new Separator()); op("Encerrar", () => Encerrar(el)); }
+            return true;
+        }
+
+        // "Planilha.xlsx - Excel" vira "Planilha.xlsx": o Mac mostra só o nome do arquivo
+        static string SemNomeDoApp(string titulo, string app)
+        {
+            int i = titulo.LastIndexOf(" - ", StringComparison.Ordinal);
+            if (i <= 0 || string.IsNullOrEmpty(app)) return titulo;
+            string fim = titulo.Substring(i + 3).Replace("\u200B", "").Trim();   // o Edge põe um espaço invisível no nome
+            return fim.Length > 0 && app.EndsWith(fim, StringComparison.OrdinalIgnoreCase) ? titulo.Substring(0, i).Trim() : titulo;
+        }
+
+        // meio segundo com o botão esquerdo apertado, sem arrastar. O menu assume o mouse: dá para soltar e clicar
+        // num item, ou deslizar até ele ainda segurando e soltar em cima
+        void AoSegurar()
+        {
+            segurar.Stop();
+            var el = arrastando;
+            if (el == null || arrastoAtivo || Mouse.LeftButton != MouseButtonState.Pressed) return;
+            var m = el.Caixa.ContextMenu;
+            arrastando = null;
+            el.Caixa.ReleaseMouseCapture();
+            if (!MontarMenu(el, m)) return;
+            m.PlacementTarget = el.Caixa;
+            m.IsOpen = true;
         }
 
         // a dock não pega foco; sem foco, clicar fora não fecha o menu. Ao abrir, ela pega o foco.
@@ -823,7 +858,11 @@ namespace MacSkin
         void AoMoverMouse(object s, MouseEventArgs e)
         {
             Animar();
-            if (arrastando != null && e.LeftButton == MouseButtonState.Pressed) Arrastar(e.GetPosition(raiz).X);
+            if (arrastando != null && e.LeftButton == MouseButtonState.Pressed)
+            {
+                if (Math.Abs(e.GetPosition(raiz).X - arrastoX0) >= 8) segurar.Stop();   // está arrastando, não segurando
+                Arrastar(e.GetPosition(raiz).X);
+            }
             double x = e.GetPosition(raiz).X - raiz.ActualWidth / 2, perto = (Base + Gap) / 2;
             sobre = null;
             foreach (var el in els)
