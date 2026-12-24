@@ -21,7 +21,7 @@ using System.Windows.Media;
 
 namespace MacSkin
 {
-    static class Escolha
+    static partial class Escolha
     {
         public const int Respondeu = 0, Nativa = 3, NaoEntendeu = 4;
 
@@ -36,6 +36,7 @@ namespace MacSkin
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr pai, IntPtr depois, string classe, string titulo);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, int m, IntPtr w, string l);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, int m, IntPtr w, StringBuilder l);
+        [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int m, IntPtr w, IntPtr l);
         delegate bool EnumProc(IntPtr h, IntPtr l);
         [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr pai, EnumProc f, IntPtr l);
         [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
@@ -168,7 +169,7 @@ namespace MacSkin
             return codigo;
         }
 
-        class Seletor
+        partial class Seletor
         {
             readonly IntPtr caixa; readonly string tipo; readonly Action<int> sair;
             readonly Finder f; readonly Window w;
@@ -184,7 +185,13 @@ namespace MacSkin
                 w = f.Janela;
                 string titulo = Win32.Titulo(caixa);
                 w.Title = (titulo.Length > 0 ? titulo : "Escolher") + " — Finder";
-                MontarBarra(titulo);
+                if (tipo == "salvar") MontarSalvar(); else MontarBarra(titulo);
+                w.PreviewKeyDown += (s, e) =>
+                {
+                    if (e.Key != Key.Enter || Keyboard.Modifiers != ModifierKeys.None || e.OriginalSource is TextBox) return;
+                    // com algo selecionado o Finder trata (entra na pasta; arquivo cai no AoAbrir); sem seleção, confirma a pasta atual
+                    if (tipo != "abrir" && f.Selecao().Count == 0 && ok.IsEnabled) { e.Handled = true; Confirmar(); }
+                };
                 f.AoAbrir = sel =>
                 {
                     var arqs = sel.Where(e => !e.EhPasta).ToList();
@@ -233,49 +240,33 @@ namespace MacSkin
                 var cancelar = Botao("Cancelar", false, texto);
                 cancelar.MouseLeftButtonUp += delegate { Cancelar(); };
                 string rotulo = Texto(Filho(caixa, "Button", 1)).Replace("&", "");
-                if (rotulo.Length == 0) rotulo = tipo == "pasta" ? "Selecionar pasta" : tipo == "abrir" ? "Abrir" : "Salvar";
+                if (rotulo.Length == 0) rotulo = tipo == "pasta" ? "Selecionar pasta" : "Abrir";
                 ok = Botao(rotulo, true, texto); okTexto = (TextBlock)ok.Child;
                 ok.MouseLeftButtonUp += delegate { if (ok.IsEnabled) Confirmar(); };
                 botoes.Children.Add(nativa); botoes.Children.Add(cancelar); botoes.Children.Add(ok);
                 barra.Children.Add(botoes);
+                if (tipo == "pasta")   // como no Mac: dá para criar a pasta na hora de escolher
+                {
+                    novaPasta = Botao("Nova Pasta", false, texto); novaPasta.Margin = new Thickness(0, 0, 16, 0);
+                    novaPasta.MouseLeftButtonUp += delegate { if (novaPasta.IsEnabled) f.CriarPasta(f.Atual); };
+                    barra.Children.Add(novaPasta);
+                }
 
                 var esq = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
                 esq.Children.Add(new TextBlock { Text = titulo, FontWeight = FontWeights.SemiBold, Foreground = texto, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 14, 0), MaxWidth = 220, TextTrimming = TextTrimming.CharacterEllipsis });
-                if (tipo == "salvar")
-                {
-                    esq.Children.Add(new TextBlock { Text = "Nome:", Foreground = sec, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
-                    nome = new TextBox
-                    {
-                        Text = Texto(Filho(caixa, "Edit", 1001)), Width = 300, Padding = new Thickness(8, 5, 8, 5), BorderThickness = new Thickness(0),
-                        Background = (Brush)w.Resources["Campo"], Foreground = texto, CaretBrush = texto, VerticalAlignment = VerticalAlignment.Center
-                    };
-                    nome.TextChanged += delegate { Atualizar(); };
-                    nome.KeyDown += (s, e) => { if (e.Key == Key.Enter) { e.Handled = true; if (ok.IsEnabled) Confirmar(); } };
-                    esq.Children.Add(new Border { CornerRadius = new CornerRadius(7), ClipToBounds = true, Child = nome });
-                    extensoes = ExtensoesDaCaixa(nome.Text);
-                }
-                else
-                {
-                    escolhido = new TextBlock { Foreground = sec, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-                    esq.Children.Add(escolhido);
-                }
+                escolhido = new TextBlock { Foreground = sec, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+                esq.Children.Add(escolhido);
                 barra.Children.Add(esq);
 
                 var fundo = new Border { BorderBrush = (Brush)w.Resources["Borda"], BorderThickness = new Thickness(0, 1, 0, 0), Background = (Brush)w.Resources["Pilula"], Child = barra };
                 Grid.SetRow(fundo, grade.RowDefinitions.Count - 1);
                 grade.Children.Add(fundo);
-                w.PreviewKeyDown += (s, e) =>
-                {
-                    if (e.Key != Key.Enter || Keyboard.Modifiers != ModifierKeys.None || e.OriginalSource is TextBox) return;
-                    // com algo selecionado o Finder trata (entra na pasta; arquivo cai no AoAbrir); sem seleção, confirma a pasta atual
-                    if (tipo != "abrir" && f.Selecao().Count == 0 && ok.IsEnabled) { e.Handled = true; Confirmar(); }
-                };
             }
 
-            Border Botao(string rotulo, bool destaque, Brush texto)
+            Border Botao(string rotulo, bool destaque, Brush texto, Brush cor = null)
             {
                 var t = new TextBlock { Text = rotulo, FontSize = 13, FontWeight = destaque ? FontWeights.SemiBold : FontWeights.Normal, Foreground = destaque ? Brushes.White : texto, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-                Brush fundo = destaque ? Comum.Cor("#FF007AFF") : (Brush)w.Resources["Campo"], realce = destaque ? Comum.Cor("#FF2E91FF") : (Brush)w.Resources["Hover"];
+                Brush fundo = cor ?? (destaque ? Comum.Cor("#FF007AFF") : (Brush)w.Resources["Campo"]), realce = cor ?? (destaque ? Comum.Cor("#FF2E91FF") : (Brush)w.Resources["Hover"]);
                 var b = new Border { MinWidth = 92, Height = 30, Padding = new Thickness(14, 0, 14, 0), CornerRadius = new CornerRadius(15), Background = fundo, Margin = new Thickness(8, 0, 0, 0), Cursor = Cursors.Hand, Child = t };
                 b.MouseEnter += delegate { if (b.IsEnabled && b.Background != Brushes.Transparent) b.Background = realce; };
                 b.MouseLeave += delegate { if (b.Background != Brushes.Transparent) b.Background = fundo; };
@@ -286,6 +277,22 @@ namespace MacSkin
             // o tipo escolhido na caixa, "Documento PDF (*.pdf)" => .pdf; sem o padrão no rótulo, vale a extensão do nome sugerido
             List<string> ExtensoesDaCaixa(string sugerido)
             {
+                IntPtr combo = ComboDeTipos();
+                string rotulo = combo == IntPtr.Zero ? "" : Texto(combo);
+                Log("tipo da caixa: '" + rotulo + "'");
+                var r = ExtensoesDe(rotulo);
+                if (r.Count == 0 && !rotulo.Contains("*.*") && Path.GetExtension(sugerido).Length > 0) r.Add(Path.GetExtension(sugerido));
+                return r;
+            }
+
+            static List<string> ExtensoesDe(string rotulo)
+            {
+                if (rotulo.Contains("*.*")) return new List<string>();
+                return Regex.Matches(rotulo, @"\*(\.[^\s;,()*]+)").Cast<Match>().Select(m => m.Groups[1].Value).ToList();
+            }
+
+            IntPtr ComboDeTipos()
+            {
                 // sem ID fixo (costuma vir 0): é o ComboBox que não contém o campo de nome nem é da barra de endereço
                 IntPtr combo = IntPtr.Zero, doNome = Win32.GetAncestor(Filho(caixa, "Edit", 1001), 1);
                 EnumChildWindows(caixa, (c, l) =>
@@ -293,12 +300,7 @@ namespace MacSkin
                     if (Win32.Classe(c) != "ComboBox" || c == doNome || Win32.Classe(Win32.GetAncestor(c, 1)) == "ComboBoxEx32") return true;
                     combo = c; return false;
                 }, IntPtr.Zero);
-                string rotulo = combo == IntPtr.Zero ? "" : Texto(combo);
-                Log("tipo da caixa: '" + rotulo + "'");
-                if (rotulo.Contains("*.*")) return new List<string>();
-                var r = Regex.Matches(rotulo, @"\*(\.[^\s;,()*]+)").Cast<Match>().Select(m => m.Groups[1].Value).ToList();
-                if (r.Count == 0 && Path.GetExtension(sugerido).Length > 0) r.Add(Path.GetExtension(sugerido));
-                return r;
+                return combo;
             }
 
             // o Finder mostra todos os arquivos: clicar na planilha ao imprimir em PDF dá "planilha.pdf", nunca um PDF gravado por cima do .xlsx
@@ -331,6 +333,8 @@ namespace MacSkin
                 if (ok == null) return;
                 string atual = f.Atual; bool real = atual != null && !Finder.EhVirtual(atual);
                 var sel = f.Selecao();
+                if (novaPasta != null) novaPasta.IsEnabled = real;
+                if (tipo == "salvar") AtualizarSalvar(real);
                 if (tipo == "pasta")
                 {
                     var p = sel.Count == 1 && sel[0].EhPasta ? sel[0].Caminho : atual;
@@ -390,11 +394,21 @@ namespace MacSkin
                 Lembrar(tipo == "pasta" ? atual : f.Atual);
             }
 
+            // depois de trocar o formato, a caixa de salvar ignora o WM_SETTEXT (que não avisa a edição) e grava com o nome e a
+            // pasta de antes: o texto entra de novo como digitado, por cima da seleção
+            void Escrever(IntPtr campo, string valor)
+            {
+                SendMessage(campo, 0x000C, IntPtr.Zero, valor);                    // WM_SETTEXT
+                if (tipo != "salvar") return;
+                SendMessage(campo, 0x00B1, IntPtr.Zero, (IntPtr)(-1));       // EM_SETSEL: tudo
+                SendMessage(campo, 0x00C2, (IntPtr)1, valor);                      // EM_REPLACESEL
+            }
+
             void Responder(IntPtr campo, string valor)
             {
                 if (campo == IntPtr.Zero) { Log("campo não encontrado; devolvendo a nativa"); UsarNativa(); return; }
                 respondido = true;
-                SendMessage(campo, 0x000C, IntPtr.Zero, valor);                    // WM_SETTEXT
+                Escrever(campo, valor);
                 Win32.PostMessage(caixa, 0x0111, (IntPtr)1, IntPtr.Zero);           // WM_COMMAND IDOK
                 Log(tipo + ": " + valor);
                 TrazerPergunta(delegate { Esconder(); Fim(Respondeu); });

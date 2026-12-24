@@ -116,6 +116,34 @@ namespace MacSkin
         public List<Entrada> Selecao() { return Selecionados().ToList(); }
         public static bool EhVirtual(string p) { return Virtual(p); }
         public void Entrar(string pasta) { Navegar(pasta, true); }
+        public string ModoAtual { get { return modo; } }
+        public void TrocarModo(string m) { if (m != modo) Modo(m); }
+        public string OrdemAtual { get { return ordem; } }
+        public void OrdenarPor(string campo) { crescente = ordem == campo ? !crescente : true; ordem = campo; Ordenar(); }
+        // com o nome da barra lateral: no disco as pastas do Windows se chamam Desktop, Documents...
+        public static string NomeDe(string p)
+        {
+            if (Igual(p, Pasta(Environment.SpecialFolder.DesktopDirectory))) return "Mesa";
+            if (Igual(p, Pasta(Environment.SpecialFolder.MyDocuments))) return "Documentos";
+            if (Igual(p, Pasta(Environment.SpecialFolder.MyPictures))) return "Imagens";
+            if (Igual(p, Pasta(Environment.SpecialFolder.MyMusic))) return "Músicas";
+            if (Igual(p, Pasta(Environment.SpecialFolder.MyVideos))) return "Vídeos";
+            return NomeLocal(p);
+        }
+        // Mesa, Documentos, Downloads e as pastas que o usuário pôs nos Favoritos
+        public static List<string> Lugares()
+        {
+            return new[] { Pasta(Environment.SpecialFolder.DesktopDirectory), Pasta(Environment.SpecialFolder.MyDocuments), Pasta(Environment.SpecialFolder.UserProfile, "Downloads") }
+                .Concat(Favoritos()).Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+        // painel de salvar: seleção na cor do programa e ícones neutros na barra lateral
+        Brush acento;
+        public void Acento(Brush cor)
+        {
+            acento = cor;
+            w.Resources["Selecao"] = cor; w.Resources["SelecaoLateral"] = cor;
+            MontarLateral(); MarcarLateral();
+        }
         void AvisarMudou() { var m = Mudou; if (m != null) m(); }
 
         string selecionarDepois;   // arquivo a selecionar quando a pasta terminar de carregar (vem do /select do Explorador)
@@ -347,6 +375,8 @@ namespace MacSkin
             r["Campo"] = Comum.Cor(claro ? "#12000000" : "#1FFFFFFF");
             r["Borda"] = Comum.Cor(claro ? "#1A000000" : "#14FFFFFF");
             r["Azul"] = Comum.Cor("#FF0A84FF");
+            r["AltCelula"] = 36.0; r["FonteCelula"] = 15.0; r["IcoCelula"] = 28.0;   // linhas do modo Colunas
+            r["OpArquivo"] = 1.0;   // o painel de salvar apaga os arquivos: lá só as pastas são destino
         }
 
         // bordas e cantos redimensionam antes de qualquer botão: sem isso os botões da barra de cima (que vão até a
@@ -573,7 +603,11 @@ namespace MacSkin
         void MarcarLateral()
         {
             foreach (var b in lateral.Children.OfType<Border>())
-                b.Background = string.Equals(b.Tag as string, atual, StringComparison.OrdinalIgnoreCase) ? (Brush)w.Resources["SelecaoLateral"] : Brushes.Transparent;
+            {
+                bool eh = string.Equals(b.Tag as string, atual, StringComparison.OrdinalIgnoreCase);
+                b.Background = eh ? (Brush)w.Resources["SelecaoLateral"] : Brushes.Transparent;
+                if (acento != null) foreach (var t in ((StackPanel)b.Child).Children.OfType<TextBlock>()) t.Foreground = eh ? Brushes.White : (Brush)w.Resources["Texto"];
+            }
         }
 
         // ---------- navegação ----------
@@ -1879,8 +1913,38 @@ namespace MacSkin
             return p;
         }
 
+        // como no painel de salvar do Mac: pergunta o nome antes, cria e já entra na pasta nova
+        public void CriarPasta(string dentro)
+        {
+            if (dentro == null || Virtual(dentro)) return;
+            string nome = Perguntar("Nova Pasta", System.IO.Path.GetFileName(NomeLivre(dentro, "pasta sem título", "")), "Nome da nova pasta dentro de “" + NomeDe(dentro) + "”:", "Criar");
+            if (nome == null) return;
+            nome = nome.TrimEnd('.', ' ');
+            if (nome.Length == 0) return;
+            try
+            {
+                if (nome.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) >= 0) { MessageBox.Show(w, "O nome não pode ter \\ / : * ? \" < > |", "Finder"); return; }
+                string p = System.IO.Path.Combine(dentro, nome);
+                if (Directory.Exists(p) || File.Exists(p)) { MessageBox.Show(w, "O nome “" + nome + "” já está em uso. Escolha outro.", "Finder"); return; }
+                Directory.CreateDirectory(p);
+                if (!Igual(dentro, atual)) Navegar(dentro, true);
+                if (modo == "colunas")
+                {
+                    // a coluna da pasta de cima fica à vista: a pasta nova já entra nela, selecionada, sem esperar a releitura
+                    var e = Nova(nome, p, true, 0, DateTime.Now);
+                    e.Expansivel = true; e.Icone = IconePasta(p, 28);
+                    sincronizando = true;
+                    try { itens.Add(e); Ordenar(); var lb = Controle(); lb.SelectedItems.Clear(); lb.SelectedItem = e; }
+                    finally { sincronizando = false; }
+                }
+                Navegar(p, true);
+            }
+            catch (Exception ex) { MessageBox.Show(w, ex.Message, "Finder"); }
+        }
+
         void NovaPasta()
         {
+            if (AoAbrir != null) { CriarPasta(PastaDoFundo()); return; }   // caixas de abrir/salvar
             PastaParaCriar();
             if (Virtual(atual)) return;
             try
@@ -1918,10 +1982,12 @@ namespace MacSkin
         }
 
         // caixinha de texto no estilo do Finder (nome selecionado sem a extensão, como no Mac)
-        string Perguntar(string tituloJanela, string valor)
+        // com rótulo: uma linha de texto acima do campo e o botão Cancelar ao lado do principal
+        string Perguntar(string tituloJanela, string valor, string rotulo = null, string botao = "OK")
         {
             // Liquid Glass, como o indicador de volume: janela acrylic atrás + cartão transparente com brilho e borda de luz por cima
-            const double L = 380, A = 150, Raio = 16, Recuo = 5, Folga = 20;
+            double A = rotulo == null ? 150 : 176;
+            const double L = 380, Raio = 16, Recuo = 5, Folga = 20;
             bool c = Comum.TemaClaro();
             var fonte = new FontFamily("Inter, Segoe UI");
             var texto = Comum.Cor(c ? "#E6000000" : "#FFFFFFFF");
@@ -1978,14 +2044,14 @@ namespace MacSkin
             };
             var campo = new Border
             {
-                Child = tb, CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Margin = new Thickness(16, 44, 16, 0), VerticalAlignment = VerticalAlignment.Top,
+                Child = tb, CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Margin = new Thickness(16, rotulo == null ? 44 : 70, 16, 0), VerticalAlignment = VerticalAlignment.Top,
                 Background = Comum.Cor(c ? "#99FFFFFF" : "#33FFFFFF"), BorderBrush = Comum.Cor(c ? "#26000000" : "#40FFFFFF")
             };
             var ok = new Border
             {
                 Width = 84, Height = 30, CornerRadius = new CornerRadius(15), Background = (Brush)w.Resources["Azul"], Cursor = Cursors.Hand,
                 HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 16, 16),
-                Child = new TextBlock { Text = "OK", FontFamily = fonte, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+                Child = new TextBlock { Text = botao, FontFamily = fonte, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
             };
 
             string r = null;
@@ -2000,6 +2066,18 @@ namespace MacSkin
 
             var cartao = new Grid { Width = L, Height = A, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             cartao.Children.Add(aro); cartao.Children.Add(fundo); cartao.Children.Add(campo); cartao.Children.Add(barra); cartao.Children.Add(ok);
+            if (rotulo != null)
+            {
+                cartao.Children.Add(new TextBlock { Text = rotulo, FontFamily = fonte, FontSize = 12.5, Foreground = texto, Margin = new Thickness(18, 44, 18, 0), VerticalAlignment = VerticalAlignment.Top, TextTrimming = TextTrimming.CharacterEllipsis });
+                var cancelar = new Border
+                {
+                    Width = 84, Height = 30, CornerRadius = new CornerRadius(15), Background = Comum.Cor(c ? "#1F000000" : "#33FFFFFF"), Cursor = Cursors.Hand,
+                    HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 108, 16),
+                    Child = new TextBlock { Text = "Cancelar", FontFamily = fonte, FontSize = 13, Foreground = texto, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+                };
+                cancelar.MouseLeftButtonUp += delegate { d.Close(); };
+                cartao.Children.Add(cancelar);
+            }
             var raiz = new Grid(); raiz.Children.Add(cartao); d.Content = raiz;
 
             Action posicionar = delegate
@@ -2292,10 +2370,11 @@ namespace MacSkin
       <Setter Property='Foreground' Value='{DynamicResource Texto}'/>
       <Setter Property='Height' Value='36'/>
       <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ListViewItem'>
-        <Border x:Name='b' Background='Transparent' CornerRadius='5' Margin='8,0'><GridViewRowPresenter VerticalAlignment='Center'/></Border>
+        <Border x:Name='b' Background='Transparent' CornerRadius='5' Margin='8,0'><GridViewRowPresenter x:Name='c' VerticalAlignment='Center'/></Border>
         <ControlTemplate.Triggers>
+          <DataTrigger Binding='{Binding EhPasta}' Value='False'><Setter TargetName='c' Property='Opacity' Value='{DynamicResource OpArquivo}'/></DataTrigger>
           <Trigger Property='ItemsControl.AlternationIndex' Value='1'><Setter TargetName='b' Property='Background' Value='{DynamicResource Zebra}'/></Trigger>
-          <Trigger Property='IsSelected' Value='True'><Setter TargetName='b' Property='Background' Value='{DynamicResource Selecao}'/><Setter Property='Foreground' Value='White'/></Trigger>
+          <Trigger Property='IsSelected' Value='True'><Setter TargetName='c' Property='Opacity' Value='1'/><Setter TargetName='b' Property='Background' Value='{DynamicResource Selecao}'/><Setter Property='Foreground' Value='White'/></Trigger>
         </ControlTemplate.Triggers>
       </ControlTemplate></Setter.Value></Setter>
     </Style>
@@ -2303,14 +2382,15 @@ namespace MacSkin
       <Setter Property='Foreground' Value='{DynamicResource Texto}'/>
       <Setter Property='Margin' Value='4'/>
       <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ListBoxItem'>
-        <StackPanel Width='{DynamicResource LarguraBloco}'>
+        <StackPanel x:Name='c' Width='{DynamicResource LarguraBloco}'>
           <Border x:Name='fi' CornerRadius='8' Padding='4' HorizontalAlignment='Center' Background='Transparent'>
             <Image Source='{Binding Grande}' Height='{DynamicResource TamIcone}' Stretch='Uniform' RenderOptions.BitmapScalingMode='HighQuality'/></Border>
           <Border x:Name='fn' CornerRadius='4' Padding='4,1' HorizontalAlignment='Center' Margin='0,3,0,0' Background='Transparent'>
             <TextBlock Text='{Binding Nome}' TextAlignment='Center' TextWrapping='Wrap' MaxHeight='34' TextTrimming='CharacterEllipsis' FontSize='12'/></Border>
         </StackPanel>
         <ControlTemplate.Triggers>
-          <Trigger Property='IsSelected' Value='True'>
+          <DataTrigger Binding='{Binding EhPasta}' Value='False'><Setter TargetName='c' Property='Opacity' Value='{DynamicResource OpArquivo}'/></DataTrigger>
+          <Trigger Property='IsSelected' Value='True'><Setter TargetName='c' Property='Opacity' Value='1'/>
             <Setter TargetName='fi' Property='Background' Value='{DynamicResource Hover}'/>
             <Setter TargetName='fn' Property='Background' Value='{DynamicResource Selecao}'/><Setter Property='Foreground' Value='White'/></Trigger>
         </ControlTemplate.Triggers>
@@ -2319,19 +2399,20 @@ namespace MacSkin
     <!-- linha de uma coluna do modo Colunas: ícone, nome e › nas pastas; pasta aberta fica cinza quando a coluna não tem o foco -->
     <Style x:Key='Celula' TargetType='ListBoxItem'>
       <Setter Property='Foreground' Value='{DynamicResource Texto}'/>
-      <Setter Property='Height' Value='36'/>
-      <Setter Property='FontSize' Value='15'/>
+      <Setter Property='Height' Value='{DynamicResource AltCelula}'/>
+      <Setter Property='FontSize' Value='{DynamicResource FonteCelula}'/>
       <Setter Property='FocusVisualStyle' Value='{x:Null}'/>
       <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ListBoxItem'>
         <Border x:Name='b' Background='Transparent' CornerRadius='5' Margin='6,0' Padding='6,0'>
-          <DockPanel>
+          <DockPanel x:Name='c'>
             <TextBlock DockPanel.Dock='Right' Text='&#xE76C;' FontFamily='{StaticResource Ico}' FontSize='10' Margin='6,0,0,0' VerticalAlignment='Center' Opacity='0.6' Visibility='{Binding SetaColuna}'/>
-            <Grid Width='28' Height='28' Margin='0,0,10,0' VerticalAlignment='Center'><Image Source='{Binding Icone}' RenderOptions.BitmapScalingMode='HighQuality'><Image.Style><Style TargetType='Image'><Setter Property='Width' Value='18'/><Setter Property='Height' Value='18'/><Style.Triggers><DataTrigger Binding='{Binding EhPasta}' Value='True'><Setter Property='Width' Value='28'/><Setter Property='Height' Value='28'/></DataTrigger></Style.Triggers></Style></Image.Style></Image></Grid>
+            <Grid Width='{DynamicResource IcoCelula}' Height='{DynamicResource IcoCelula}' Margin='0,0,10,0' VerticalAlignment='Center'><Image Source='{Binding Icone}' RenderOptions.BitmapScalingMode='HighQuality'><Image.Style><Style TargetType='Image'><Setter Property='Width' Value='18'/><Setter Property='Height' Value='18'/><Style.Triggers><DataTrigger Binding='{Binding EhPasta}' Value='True'><Setter Property='Width' Value='{DynamicResource IcoCelula}'/><Setter Property='Height' Value='{DynamicResource IcoCelula}'/></DataTrigger></Style.Triggers></Style></Image.Style></Image></Grid>
             <TextBlock Text='{Binding Nome}' VerticalAlignment='Center' TextTrimming='CharacterEllipsis'/>
           </DockPanel></Border>
         <ControlTemplate.Triggers>
+          <DataTrigger Binding='{Binding EhPasta}' Value='False'><Setter TargetName='c' Property='Opacity' Value='{DynamicResource OpArquivo}'/></DataTrigger>
           <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='b' Property='Background' Value='{DynamicResource Hover}'/></Trigger>
-          <Trigger Property='IsSelected' Value='True'><Setter TargetName='b' Property='Background' Value='{DynamicResource Selecao}'/><Setter Property='Foreground' Value='White'/></Trigger>
+          <Trigger Property='IsSelected' Value='True'><Setter TargetName='c' Property='Opacity' Value='1'/><Setter TargetName='b' Property='Background' Value='{DynamicResource Selecao}'/><Setter Property='Foreground' Value='White'/></Trigger>
           <MultiTrigger>
             <MultiTrigger.Conditions><Condition Property='IsSelected' Value='True'/><Condition Property='Selector.IsSelectionActive' Value='False'/></MultiTrigger.Conditions>
             <Setter TargetName='b' Property='Background' Value='{DynamicResource SelecaoInativa}'/><Setter Property='Foreground' Value='{DynamicResource Texto}'/></MultiTrigger>
