@@ -295,6 +295,14 @@ namespace MacSkin
                     else
                     {
                         // fixado com "Manter na Dock" sem ícone próprio: o ícone vem do próprio app
+                        // atalho gravado com a identidade do perfil (Chrome.UserData.Profile2) não abre: regrava com a do app
+                        string certo = Shell.IdentidadeDoIniciar(appId);
+                        if (certo != null && !string.Equals(certo, appId, StringComparison.OrdinalIgnoreCase))
+                        {
+                            Log("atalho " + nome + ": " + appId + " -> " + certo);
+                            appId = certo;
+                            Atalho.Criar(arq, l.Alvo, @"shell:AppsFolder\" + certo, l.Descricao);
+                        }
                         var el = NovoItem(nome, arq, exe, null, true); el.AppId = appId;
                         if (!el.IsTeams && appId != null && appId.IndexOf("Teams", StringComparison.OrdinalIgnoreCase) >= 0) el.IsTeams = true;
                         if (!el.IsOutlook && appId != null && appId.IndexOf("Outlook", StringComparison.OrdinalIgnoreCase) >= 0) el.IsOutlook = true;
@@ -312,7 +320,14 @@ namespace MacSkin
             string logo = Janelas.LogoDoPacote(aumid);
             var img = logo == null ? null : Comum.Icone(logo);
             if (img != null) { el.Img.Source = img; return; }
-            string fonte = !string.IsNullOrEmpty(aumid) ? @"shell:AppsFolder\" + aumid : exe;
+            string id = Shell.IdentidadeDoIniciar(aumid);
+            if (string.Equals(id, "Chrome", StringComparison.OrdinalIgnoreCase))   // só o navegador; os apps web do Chrome têm ícone próprio
+            {
+                string mac = System.IO.Path.Combine(Comum.Dir, @"icones\Google Chrome.ico");
+                img = File.Exists(mac) ? Comum.Icone(mac) : null;
+                if (img != null) { el.Img.Source = img; return; }
+            }
+            string fonte = id != null ? @"shell:AppsFolder\" + id : exe;
             if (!string.IsNullOrEmpty(fonte)) Shell.PedirImagem(fonte, 256, i => el.Img.Source = i);
         }
 
@@ -538,9 +553,10 @@ namespace MacSkin
                 var j = el.Modelo;
                 int n = Fixados().Count + 1;
                 string lnk = System.IO.Path.Combine(pasta, string.Format("{0:D2} {1}.lnk", n, Regex.Replace(el.Nome, @"[\\/:*?""<>|]", "")));
-                if (!string.IsNullOrEmpty(j.Aumid)) Atalho.Criar(lnk, System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), @"shell:AppsFolder\" + j.Aumid, j.Processo);
+                string id = Shell.IdentidadeDoIniciar(j.Aumid);   // sem identidade no Iniciar: abre pelo executável
+                if (id != null) Atalho.Criar(lnk, System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), @"shell:AppsFolder\" + id, j.Processo);
                 else Atalho.Criar(lnk, j.Caminho, "", j.Processo);
-                el.Fixo = true; el.Abrir = lnk; el.AppId = string.IsNullOrEmpty(j.Aumid) ? null : j.Aumid; el.Chave = null;
+                el.Fixo = true; el.Abrir = lnk; el.AppId = id; el.Chave = null;
                 linha.Children.Remove(el.Caixa); linha.Children.Insert(linha.Children.IndexOf(sepAbertos), el.Caixa);
                 Atualizar(); CalcularCentros();
             }
@@ -798,7 +814,10 @@ namespace MacSkin
         {
             if (!string.IsNullOrEmpty(el.AppId) && !string.IsNullOrEmpty(j.Aumid))
                 return string.Equals(el.AppId, j.Aumid, StringComparison.OrdinalIgnoreCase)
-                    || j.Aumid.StartsWith(el.AppId + ".", StringComparison.OrdinalIgnoreCase);   // ex.: perfis do Edge (MSEdge.xxxx)
+                    || (j.Aumid.StartsWith(el.AppId + ".", StringComparison.OrdinalIgnoreCase)   // perfis do Edge e do Chrome (MSEdge.xxxx)
+                        && !j.Aumid.Substring(el.AppId.Length).StartsWith("._crx_", StringComparison.OrdinalIgnoreCase));   // app web instalado: ícone próprio
+            // atalho direto do navegador (ex.: chrome.exe --profile-directory=...): app web instalado não é dele
+            if (string.IsNullOrEmpty(el.AppId) && j.Aumid != null && j.Aumid.IndexOf("._crx_", StringComparison.OrdinalIgnoreCase) >= 0) return false;
             return !string.IsNullOrEmpty(el.Exe) && string.Equals(el.Exe, j.Processo, StringComparison.OrdinalIgnoreCase);
         }
 

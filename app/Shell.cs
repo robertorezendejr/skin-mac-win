@@ -27,6 +27,23 @@ namespace MacSkin
         [DllImport("gdi32.dll")] static extern int GetObject(IntPtr h, int n, ref DIBSECTION d);
         [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr o);
 
+        // identidade que o Iniciar conhece (shell:AppsFolder). A janela do Chrome traz o perfil junto
+        // (Chrome.UserData.Profile2) e essa não existe lá: sem ícone, e abrir por ela cai na pasta Documentos.
+        // Tira os sufixos até achar a do app (Chrome); null se nenhuma existir.
+        public static string IdentidadeDoIniciar(string aumid)
+        {
+            for (string a = aumid; !string.IsNullOrEmpty(a); )
+            {
+                IShellItemImageFactory f = null;
+                try { if (SHCreateItemFromParsingName(@"shell:AppsFolder\" + a, IntPtr.Zero, typeof(IShellItemImageFactory).GUID, out f) == 0 && f != null) return a; }
+                catch { }
+                finally { if (f != null) Marshal.ReleaseComObject(f); }
+                int p = a.IndexOf('!') >= 0 ? -1 : a.LastIndexOf('.');   // app de pacote (familia!app) não tem sufixo de perfil
+                a = p > 0 ? a.Substring(0, p) : null;
+            }
+            return null;
+        }
+
         static BitmapSource Imagem(string caminho, int px)
         {
             IShellItemImageFactory f;
