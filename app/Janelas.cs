@@ -29,6 +29,7 @@ namespace MacSkin
         [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int n);
         [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint acesso, bool herda, uint pid);
         [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+        [DllImport("kernel32.dll")] static extern bool GetProcessTimes(IntPtr h, out long criado, out long fim, out long nucleo, out long usuario);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr h, int f, StringBuilder s, ref int n);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern int GetApplicationUserModelId(IntPtr h, ref int n, StringBuilder s);
 
@@ -77,14 +78,18 @@ namespace MacSkin
         }
 
         // por processo: executável e identidade de pacote (apps da Store e Teams)
-        class InfoProcesso { public string Caminho, Processo, Pacote; public DateTime Visto; }
+        class InfoProcesso { public string Caminho, Processo, Pacote; public long Criado; public DateTime Visto; }
         static readonly Dictionary<uint, InfoProcesso> processos = new Dictionary<uint, InfoProcesso>();
         static InfoProcesso Processo(uint pid)
         {
             InfoProcesso i;
-            if (processos.TryGetValue(pid, out i)) { i.Visto = DateTime.Now; return i; }
-            i = new InfoProcesso { Caminho = "", Processo = "", Visto = DateTime.Now };
             IntPtr h = OpenProcess(0x1000, false, pid);   // QUERY_LIMITED_INFORMATION: funciona sem admin
+            // o Windows reaproveita o PID de um processo que fechou: o cache só vale se a hora de criação for a mesma
+            // (sem isso, o Word podia herdar a identidade de outro programa e sumir da dock)
+            long criado = 0, fim, nucleo, usuario;
+            if (h != IntPtr.Zero && !GetProcessTimes(h, out criado, out fim, out nucleo, out usuario)) criado = 0;
+            if (criado != 0 && processos.TryGetValue(pid, out i) && i.Criado == criado) { CloseHandle(h); i.Visto = DateTime.Now; return i; }
+            i = new InfoProcesso { Caminho = "", Processo = "", Criado = criado, Visto = DateTime.Now };
             if (h != IntPtr.Zero)
             {
                 try
@@ -97,13 +102,14 @@ namespace MacSkin
                 finally { CloseHandle(h); }
             }
             i.Processo = System.IO.Path.GetFileNameWithoutExtension(i.Caminho).ToLowerInvariant();
+            if (i.Processo.StartsWith("macskin.antigo")) i.Processo = "macskin";   // Finder aberto antes de uma atualização: o exe dele foi renomeado
             if (processos.Count > 400)   // processos que já fecharam
             {
                 var velhos = new List<uint>();
                 foreach (var kv in processos) if ((DateTime.Now - kv.Value.Visto).TotalMinutes > 5) velhos.Add(kv.Key);
                 foreach (var k in velhos) processos.Remove(k);
             }
-            processos[pid] = i;
+            if (criado != 0 && i.Caminho.Length > 0) processos[pid] = i;   // leitura que falhou não fica guardada: tenta de novo na próxima
             return i;
         }
 
